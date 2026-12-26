@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: molten17
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.mjs
+    envVars:
+      - key: SERVER_SECRET
+        generateValue: true
+      - key: STEPS
+        value: "17"
+      - key: X_HANDLE
+        value: "molten17"
+      - key: X_POST_URL
+        value: "https://x.com/molten17"
