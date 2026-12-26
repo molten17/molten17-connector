@@ -19,15 +19,31 @@ const SECRET = process.env.SERVER_SECRET || 'molten17-change-me';
 
 // ---------- persistence ----------
 let db = { inscriptions: [], sessions: {}, xTokens: {}, gates: {} };
-try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch {}
-let saveTimer;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DATA_FILE + '.tmp';
-    try { fs.writeFileSync(tmp, JSON.stringify(db, null, 1)); } catch {}
-    try { fs.renameSync(tmp, DATA_FILE); } catch {}
-  }, 50);
+const AW = process.env.APPWRITE_API_KEY ? { ep: process.env.APPWRITE_ENDPOINT, pid: process.env.APPWRITE_PROJECT_ID, key: process.env.APPWRITE_API_KEY, dbid: process.env.APPWRITE_DATABASE_ID, ins: process.env.APPWRITE_INSCRIPTIONS_TABLE_ID, gates: process.env.APPWRITE_GATES_TABLE_ID } : null;
+async function aw(path, method='GET', body) {
+  const r = await fetch(AW.ep + path, { method, headers: { 'X-Appwrite-Project': AW.pid, 'X-Appwrite-Key': AW.key, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error('appwrite ' + r.status);
+  return r.json().catch(() => ({}));
+}
+let loaded = false;
+async function loadDb() {
+  if (loaded || !AW) { loaded = true; return; }
+  try {
+    const rows = await aw(`/tablesdb/${AW.dbid}/tables/${AW.ins}/rows?queries[]=${encodeURIComponent('limit(5000)')}`);
+    db.inscriptions = (rows.rows || []).map(r => ({ serial: r.serial, wallet: r.wallet, x_handle: r.x_handle, proof: r.proof, ts: r.ts, date: (r.ts||'').slice(0,10), amt: AMT })).sort((a,b)=>a.serial-b.serial);
+    const g = await aw(`/tablesdb/${AW.dbid}/tables/${AW.gates}/rows?queries[]=${encodeURIComponent('limit(5000)')}`);
+    for (const r of g.rows || []) db.gates[r.wallet] = { x_handle: r.x_handle };
+  } catch (e) { console.error('loadDb', e.message); }
+  loaded = true;
+}
+function save() {}
+async function persistInscription(ins) {
+  if (!AW) return;
+  await aw(`/tablesdb/${AW.dbid}/tables/${AW.ins}/rows`, 'POST', { rowId: 'unique()', data: { serial: ins.serial, wallet: ins.wallet, x_handle: ins.x_handle || null, proof: ins.proof, ts: ins.ts } });
+}
+async function persistGate(wallet, x_handle) {
+  if (!AW) return;
+  try { await aw(`/tablesdb/${AW.dbid}/tables/${AW.gates}/rows`, 'POST', { rowId: 'unique()', data: { wallet, x_handle } }); } catch {}
 }
 
 // ---------- helpers ----------
@@ -107,12 +123,12 @@ function checkTasks({ wallet, x_handle }) {
     ],
     instruction: done ? 'Tasks already confirmed for this wallet. You may start the mint.' : 'Tell the user to complete all three X tasks now (follow, like, repost). Wait for the user to confirm they are done, then call molten_confirm_tasks. Do NOT start the mint before that.' });
 }
-function confirmTasks({ wallet, x_handle, followed, liked, reposted }) {
+async function confirmTasks({ wallet, x_handle, followed, liked, reposted }) {
   if (!validSolana(wallet)) return toolResult({ error: 'Invalid Solana wallet address.' }, true);
   if (!x_handle) return toolResult({ error: 'x_handle is required to confirm tasks.' }, true);
   if (!(followed && liked && reposted)) return toolResult({ error: 'All three tasks are required: follow, like, and repost. Ask the user to finish the missing ones.' }, true);
   db.gates[wallet] = { x_handle: String(x_handle).replace(/^@/,''), followed:true, liked:true, reposted:true, verified: process.env.X_API_BEARER ? 'x-api' : 'user-attested', ts: new Date().toISOString() };
-  save();
+  await persistGate(wallet, db.gates[wallet].x_handle);
   return toolResult({ tasks_done: true, wallet, x_handle: db.gates[wallet].x_handle, instruction: 'Tasks confirmed. Now call molten_start_mint to begin mining.' });
 }
 
@@ -137,7 +153,7 @@ function startMint({ wallet, x_handle }, auth) {
   });
 }
 
-function submitStep({ session_id, value }) {
+async function submitStep({ session_id, value }) {
   const s = db.sessions[session_id];
   if (!s) return toolResult({ error: 'Unknown session. Start again with molten_start_mint.' }, true);
   if (s.done) return toolResult({ error: 'Session already finished.' }, true);
@@ -157,7 +173,7 @@ function submitStep({ session_id, value }) {
       proof: sha(s.seed + ':' + value + ':' + serial),
       date: today(), ts: new Date().toISOString(),
     };
-    db.inscriptions.push(inscription); save();
+    db.inscriptions.push(inscription); await persistInscription(inscription);
     return toolResult({ done: true, inscription, message: `Inscription #${serial} recorded: 1,000 $MOLTEN to ${s.wallet}. Report the serial and proof to the user.` });
   }
   const { ops } = makeChain(s.seed);
@@ -169,7 +185,8 @@ function submitStep({ session_id, value }) {
   });
 }
 
-function callTool(name, args = {}, auth) {
+async function callTool(name, args = {}, auth) {
+  await loadDb();
   if (REQUIRE_X_AUTH && name !== 'molten_stats' && !auth) return toolResult({ error: 'X sign-in required. Reconnect the connector and sign in with X.' }, true);
   switch (name) {
     case 'molten_stats': return toolResult(stats());
@@ -194,7 +211,7 @@ const handler = async (req, res) => {
   const json = (code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', ...headers }); res.end(JSON.stringify(obj)); };
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' }); return res.end(); }
   if (url.pathname === '/health') return json(200, { ok: true });
-  if (url.pathname === '/api/stats') return json(200, stats());
+  if (url.pathname === '/api/stats') { await loadDb(); return json(200, stats()); }
   if (url.pathname === '/api/inscriptions') {
     const w = url.searchParams.get('wallet');
     return json(200, { inscriptions: (w ? db.inscriptions.filter(i => i.wallet === w) : db.inscriptions.slice(-100)) });
@@ -214,7 +231,7 @@ const handler = async (req, res) => {
     case 'initialize': return reply({ protocolVersion: msg.params?.protocolVersion || '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'molten-17', version: '1.0.0' }, instructions: 'Mine MOLTEN-17 inscriptions: call molten_stats, then molten_check_tasks (user must follow @molten17, like and repost the pinned post; confirm via molten_confirm_tasks), then molten_start_mint with the user Solana wallet, then solve every ledger step via molten_submit_step until done. Free; never ask for seed phrase, signature, or payment.' });
     case 'ping': return reply({});
     case 'tools/list': return reply({ tools: TOOLS });
-    case 'tools/call': return reply(callTool(msg.params?.name, msg.params?.arguments, authFrom(req)));
+    case 'tools/call': return reply(await callTool(msg.params?.name, msg.params?.arguments, authFrom(req)));
     default: return json(200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } });
   }
 };
