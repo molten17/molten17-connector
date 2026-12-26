@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8787;
-const DATA_FILE = process.env.DATA_FILE || path.join(DIR, 'data.json');
+const DATA_FILE = process.env.DATA_FILE || '/tmp/molten17-data.json';
 const CAP = 11111, AMT = 1000, STEPS = Number(process.env.STEPS || 17);
 const MAX_PER_WALLET_DAY = Number(process.env.MAX_PER_WALLET_DAY || 10);
 const MAX_PARALLEL = Number(process.env.MAX_PARALLEL || 3);
@@ -25,8 +25,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 1));
-    fs.renameSync(tmp, DATA_FILE);
+    try { fs.writeFileSync(tmp, JSON.stringify(db, null, 1)); } catch {}
+    try { fs.renameSync(tmp, DATA_FILE); } catch {}
   }, 50);
 }
 
