@@ -29,9 +29,9 @@ let loaded = false;
 async function loadDb() {
   if (loaded || !AW) { loaded = true; return; }
   try {
-    const rows = await aw(`/tablesdb/${AW.dbid}/tables/${AW.ins}/rows?queries[]=${encodeURIComponent('limit(5000)')}`);
+    const rows = await aw(`/tablesdb/${AW.dbid}/tables/${AW.ins}/rows?queries=${encodeURIComponent('limit(5000)')}`);
     db.inscriptions = (rows.rows || []).map(r => ({ serial: r.serial, wallet: r.wallet, x_handle: r.x_handle, proof: r.proof, ts: r.ts, date: (r.ts||'').slice(0,10), amt: AMT })).sort((a,b)=>a.serial-b.serial);
-    const g = await aw(`/tablesdb/${AW.dbid}/tables/${AW.gates}/rows?queries[]=${encodeURIComponent('limit(5000)')}`);
+    const g = await aw(`/tablesdb/${AW.dbid}/tables/${AW.gates}/rows?queries=${encodeURIComponent('limit(5000)')}`);
     for (const r of g.rows || []) db.gates[r.wallet] = { x_handle: r.x_handle };
     loaded = true;
   } catch (e) { console.error('loadDb', e.message); }
