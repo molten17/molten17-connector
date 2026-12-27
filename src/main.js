@@ -33,8 +33,8 @@ async function loadDb() {
     db.inscriptions = (rows.rows || []).map(r => ({ serial: r.serial, wallet: r.wallet, x_handle: r.x_handle, proof: r.proof, ts: r.ts, date: (r.ts||'').slice(0,10), amt: AMT })).sort((a,b)=>a.serial-b.serial);
     const g = await aw(`/tablesdb/${AW.dbid}/tables/${AW.gates}/rows?queries[]=${encodeURIComponent('limit(5000)')}`);
     for (const r of g.rows || []) db.gates[r.wallet] = { x_handle: r.x_handle };
+    loaded = true;
   } catch (e) { console.error('loadDb', e.message); }
-  loaded = true;
 }
 function save() {}
 async function persistInscription(ins) {
@@ -211,7 +211,7 @@ const handler = async (req, res) => {
   const json = (code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', ...headers }); res.end(JSON.stringify(obj)); };
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' }); return res.end(); }
   if (url.pathname === '/health') return json(200, { ok: true });
-  if (url.pathname === '/api/stats') { await loadDb(); return json(200, stats()); }
+  if (url.pathname === '/api/stats') { loaded=false; await loadDb(); return json(200, stats()); }
   if (url.pathname === '/api/inscriptions') {
     const w = url.searchParams.get('wallet');
     return json(200, { inscriptions: (w ? db.inscriptions.filter(i => i.wallet === w) : db.inscriptions.slice(-100)) });
