@@ -182,7 +182,13 @@ async function submitStep({ session_id, value }) {
   s.step++; s.wrong = 0;
   if (s.step >= STEPS) {
     s.done = true;
-    const serial = db.inscriptions.reduce((m, i) => Math.max(m, i.serial || 0), 0) + 1;
+    // Reload all rows first: another instance may have minted since this
+    // one loaded, and stale in-memory state caused duplicate serials.
+    // Serial must exceed both the row count and the highest existing
+    // serial (legacy rows contain duplicates, e.g. 204 rows, max 65),
+    // so the next serial is 205 and stays unique and count-aligned.
+    loaded = false; await loadDb();
+    const serial = Math.max(db.inscriptions.length, db.inscriptions.reduce((m, i) => Math.max(m, i.serial || 0), 0)) + 1;
     const inscription = {
       serial, wallet: s.wallet, x_handle: s.x_handle, amt: AMT,
       payload: { p: 'molten-17', op: 'mint', tick: 'molten', amt: String(AMT) },
